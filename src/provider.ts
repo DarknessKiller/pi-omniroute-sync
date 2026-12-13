@@ -567,7 +567,7 @@ export function resolveCatalogModelId(
 	return { id: candidates.length === 1 ? candidates[0] : undefined, candidates };
 }
 
-function persistModels(agentHome: string, config: OmniConfig, models: ProviderModelConfig[]): void {
+function persistModels(agentHome: string, config: OmniConfig, models: ProviderModelConfig[], fileKey: string): void {
 	const path = modelsJsonPath(agentHome);
 	const file = readModelsJson(agentHome);
 	file.providers ??= {};
@@ -583,12 +583,6 @@ function persistModels(agentHome: string, config: OmniConfig, models: ProviderMo
 		compat: providerCompat(),
 		models: persistedModels,
 	};
-	// Persist the settings-file key so hosts that load the provider from
-	// models.json (OMP's models.yml migration, Pi's model registry) can
-	// authenticate when the gateway requires API keys. Environment-only
-	// keys stay out of the file: loadConfig reads the settings file, never
-	// the OMNIROUTE_API_KEY override.
-	const fileKey = loadConfig(agentHome).apiKey;
 	if (fileKey) {
 		entry.apiKey = fileKey;
 		entry.auth = "apiKey";
@@ -610,9 +604,11 @@ export async function registerOmniProvider(
 	const models = await discoverModels(config, settings, signal, agentHome);
 	if (signal?.aborted) return models;
 	pi.registerProvider(config.providerName, buildProviderEntry(config, models, settings.compressionHeader));
-	persistModels(agentHome, config, models);
+	// Only the saved key may reach disk, even when OMNIROUTE_API_KEY overrides it at runtime.
+	const fileKey = loadSettings(agentHome).apiKey;
+	persistModels(agentHome, config, models, fileKey);
 	// Re-read from disk so a sync only owns its timestamp and never clobbers settings another session changed.
-	saveSettings(agentHome, { ...loadSettings(agentHome), lastSuccessfulSyncAt: Date.now() });
+	saveSettings(agentHome, { ...loadSettings(agentHome), apiKey: fileKey, lastSuccessfulSyncAt: Date.now() });
 	return models;
 }
 
@@ -667,7 +663,8 @@ export function reloadOmniProvider(pi: OmniPI, agentHome: string, config: OmniCo
 		models,
 	});
 	// Pi composes models.json over the registered provider, so persist the capped values too.
-	persistModels(agentHome, config, models);
+	// Only the saved key may reach disk, even when OMNIROUTE_API_KEY overrides it at runtime.
+	persistModels(agentHome, config, models, loadSettings(agentHome).apiKey);
 }
 
 interface ResponsesResult {
